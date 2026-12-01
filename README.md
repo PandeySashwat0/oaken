@@ -76,6 +76,55 @@ $ python3 scripts/accuracy_qserve.py
 $ python3 scripts/accuracy_tender.py
 ```
 
+### 2.2.1. Isolated SmolLM2 Oaken Evaluation
+
+SmolLM2-360M can be evaluated without adding it to the shared model matrix. Set
+`DOWNLOAD_SMOLLM2_360M = True` in `model_downloader.py` and run the downloader;
+the base checkpoint `HuggingFaceTB/SmolLM2-360M` is stored at
+`{MODEL_STORAGE_PREFIX}/smollm2-360m`. The existing download flags and
+`scripts/accuracy_oaken.py` model list are unchanged.
+
+Run the isolated workflow on one GPU. The default zero-shot batch-size sweep is
+`1, 2, 4, 8`; use a fresh run ID for every configuration:
+
+```sh
+$ python3 scripts/accuracy_oaken_smollm2.py --gpu-ids 0 --run-id smollm2-main
+```
+
+The script calibrates on WikiText `train`, evaluates test-split perplexity, and
+runs PIQA, Winogrande, and HellaSwag at each selected batch size. It records a
+shared run ID in baseline and Oaken logs so analysis only pairs runs from the
+same invocation. Quantizers and logs use unique names and are not overwritten.
+The default threshold fractions are `0.04 0.90 0.06`; pass another positive
+triplet with `--threshold-fractions OUTER MIDDLE INNER`. Use `--skip-baseline`
+only when matching baseline logs for that exact run ID and batch-size sweep
+already exist. These scripts measure accuracy and activation grouping, not
+RTX 4050 serving throughput or latency.
+
+Run only the measurements needed for a refresh:
+
+```sh
+# Recompute comparable baseline/Oaken WikiText-2 PPL
+python3 scripts/accuracy_oaken_smollm2.py --skip-zero-shot --run-id ppl-weighted-20261130
+
+# Collect the newly enabled matched Winogrande acc and acc_norm at batch size 8
+python3 scripts/accuracy_oaken_smollm2.py --skip-perplexity --tasks winogrande --batch-sizes 8 --run-id winogrande-normalized-20261130
+```
+
+To capture a small activation observation for the figure described in
+[`docs/evaluation methods.md`](docs/evaluation%20methods.md), run the short
+preprocessing commands there. They capture per-layer K/V extrema and selected
+token-by-channel activation samples without launching the full evaluation.
+Winogrande's local task config now also emits `acc_norm`; historical logs do
+not contain that metric, so a new matched run is needed to chart it.
+
+`eval_perplexity.py` and `oaken_preprocess_activation.py` also support other
+text corpora using `--dataset-path`, `--dataset-config`, `--dataset-split`, and
+`--text-column`. Calibrate on a training split and evaluate on a held-out split.
+Use coherent next-token text datasets and keep each corpus's PPL separate. The PIQA,
+Winogrande, and HellaSwag multiple-choice datasets should be compared with
+choice-accuracy metrics rather than concatenated into an artificial PPL corpus.
+
 Use the following command to get the results for Figure 12(a).
 
 ```sh

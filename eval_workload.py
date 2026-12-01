@@ -1,7 +1,7 @@
 import torch
 import argparse
 
-from src.model import get_model
+from src.model import get_model, get_model_path
 from src.tokenizer import get_tokenizer
 from src.evaluate import evaluate_task
 
@@ -14,6 +14,14 @@ def main(args):
     print(f"Single run: {args.single_run}")
     print(f"Quantization method: {args.quant_method}")
     print(f"Quantizer path: {args.quantizer_path}")
+    print(f"OAKEN_MODEL_ID: {args.model}-{args.model_size}")
+    try:
+        model_directory = get_model_path(args.model, args.model_size)
+    except ValueError:
+        model_directory = "loader-defined"
+    print(f"OAKEN_MODEL_DIRECTORY: {model_directory}")
+    if args.run_id:
+        print(f"OAKEN_RUN_ID: {args.run_id}")
     print(f"Used GPUs: {args.gpu_start_idx} - {args.gpu_start_idx + args.gpu_count - 1}")
     print("=======================================")
 
@@ -22,12 +30,15 @@ def main(args):
 
     if args.quant_method == "kivi":
         from kivi_main import get_kivi_eval_model
-        model = get_kivi_eval_model(torch_device, tokenizer, args.model, args.model_size, args.gpu_count, args.gpu_start_idx)
+        model = get_kivi_eval_model(torch_device, tokenizer, args.model, args.model_size, args.gpu_count, args.gpu_start_idx, do_eval=True)
     elif args.quant_method == "tender":
         from tender_main import get_tender_model
         model = get_tender_model(torch_device, tokenizer, args.model, args.model_size, args.gpu_count, args.gpu_start_idx)
     else:
         model = get_model(torch_device, tokenizer, args.model, args.model_size, args.gpu_count, args.gpu_start_idx)
+    model_config = getattr(model, "config", None)
+    checkpoint_revision = getattr(model_config, "_commit_hash", "not recorded") or "not recorded"
+    print(f"OAKEN_CHECKPOINT_REVISION: {checkpoint_revision}")
  
     match args.quant_method:
         case "oaken":
@@ -62,7 +73,7 @@ def run_model(args, model, tokenizer, device):
     #     output = model.generate(input_tensor, max_length=200)
     #     print(f"Model output: {tokenizer.decode(output[0], skip_special_tokens=True)}")
     # else:
-    result = evaluate_task(model, tokenizer, args.batch_size, [args.task,])
+    result = evaluate_task(model, tokenizer, args.batch_size, [args.task,], limit=getattr(args, "limit", None))
     print(result)
 
 if __name__ == "__main__":
@@ -75,6 +86,9 @@ if __name__ == "__main__":
                       type=str, required=False, dest="model_size", help="The size of the model to evaluate.")
     parser.add_argument("-b", "--batch-size", default=1,
                       type=int, required=False, dest="batch_size", help="The batch size to use for the evaluation.")
+    parser.add_argument("--limit", default=None, type=float,
+                      help="Optional lm-eval task limit for short diagnostic/profile runs.")
+    parser.add_argument("--run-id", default="", help="Optional ID for pairing separate baseline/Oaken log files.")
     parser.add_argument("--quant-method", default="",
                       type=str, required=True, dest="quant_method", help="Output file path for activation stats.")
 

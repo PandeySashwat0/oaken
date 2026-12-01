@@ -26,7 +26,7 @@ def get_model_device_map(model_name: str, num_device: int, num_layer: int,
     device_map = dict()
     LAST_GPU_IDX = device_start_num + num_device - 1
     match model_name:
-        case "llama" | "llama2":
+        case "llama" | "llama2" | "smollm2":
             device_map = {
                 'model.embed_tokens': device_start_num,
                 'model.norm': LAST_GPU_IDX,

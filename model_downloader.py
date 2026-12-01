@@ -11,6 +11,7 @@ DOWNLOAD_OPT_13B = False
 DOWNLOAD_OPT_30B = False
 DOWNLOAD_MISTRAL_7B = False
 DOWNLOAD_MIXTRAL_8X7B = False
+DOWNLOAD_SMOLLM2_360M = True
 
 if DOWNLOAD_LLAMA2_7B:
     snapshot_download(
@@ -93,4 +94,12 @@ if DOWNLOAD_MIXTRAL_8X7B:
             "*.pt"
         ],
         token=HF_TOKEN
+    )
+
+if DOWNLOAD_SMOLLM2_360M:
+    snapshot_download(
+        repo_id="HuggingFaceTB/SmolLM2-360M",
+        local_dir=f"{MODEL_STORAGE_PREFIX}/smollm2-360m",
+        ignore_patterns=["*.bin"],
+        token=HF_TOKEN or None,
     )

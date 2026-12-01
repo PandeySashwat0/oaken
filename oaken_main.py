@@ -1,6 +1,9 @@
 from functools import partial
 import json
+import os
 from statistics import mean
+
+import torch
 
 from src.oaken.quantize import *
 import pandas as pd
@@ -12,15 +15,29 @@ def multi_group_oaken_main(args, model, tokenizer, device, runner):
         n_layer = len(model.get_decoder().layers)
 
         sparsity_information = {
-            "key": [[0.0 for i in range(n_quant_group)] for j in range(n_layer)],
-            "value": [[0.0 for i in range(n_quant_group)] for j in range(n_layer)],
+            "key": [None for _ in range(n_layer)],
+            "value": [None for _ in range(n_layer)],
             "counter": [0.0 for j in range(n_layer)]
         }
 
         key_counter = 0
         value_counter = 0
+        check_finite = os.environ.get("OAKEN_DEBUG_FINITE") == "1"
+
+        def assert_finite(stage, projection, layer, tensor):
+            if check_finite and not torch.isfinite(tensor).all().item():
+                bad = torch.count_nonzero(~torch.isfinite(tensor)).item()
+                raise FloatingPointError(
+                    f"Non-finite {projection} tensor at {stage}, decoder layer {layer}: "
+                    f"{bad}/{tensor.numel()} values are non-finite; shape={tuple(tensor.shape)}"
+                )
+
+        def accumulate_sparsity(previous, values):
+            current = torch.stack(values).detach()
+            return current if previous is None else previous + current
 
         def tokenwise_quantize_activation_hook(i, module, input, output):
+            assert_finite("K/V projection output", "value", i, output)
             tensor, sparsity, heatmap = MultiThresholdTokenwiseQuantizer.downsample(
                 output,
                 quantizer_stat["value"]["lower_threshold"][i],
@@ -28,7 +45,8 @@ def multi_group_oaken_main(args, model, tokenizer, device, runner):
                 args.quant_outlier,
                 use_group_shift=True,
             )
-            sparsity_information["value"][i] = [sum(x) for x in zip(sparsity_information["value"][i], sparsity)]
+            assert_finite("quantizer output", "value", i, tensor)
+            sparsity_information["value"][i] = accumulate_sparsity(sparsity_information["value"][i], sparsity)
             sparsity_information["counter"][i] += 0.5
 
             # nonlocal value_counter
@@ -40,6 +58,7 @@ def multi_group_oaken_main(args, model, tokenizer, device, runner):
             return tensor.half()
 
         def channelwise_quantize_activation_hook(i, module, input, output):
+            assert_finite("K/V projection output", "key", i, output)
             #tensor, sparsity, heatmap = MultiThresholdChannelwiseQuantizer.downsample( #
             tensor, sparsity, heatmap = MultiThresholdTokenwiseQuantizer.downsample( #
                 output,
@@ -48,7 +67,8 @@ def multi_group_oaken_main(args, model, tokenizer, device, runner):
                 args.quant_outlier,
                 use_group_shift=True,
             )
-            sparsity_information["key"][i] = [sum(x) for x in zip(sparsity_information["key"][i], sparsity)]
+            assert_finite("quantizer output", "key", i, tensor)
+            sparsity_information["key"][i] = accumulate_sparsity(sparsity_information["key"][i], sparsity)
             sparsity_information["counter"][i] += 0.5
 
             # nonlocal key_counter
@@ -71,10 +91,10 @@ def multi_group_oaken_main(args, model, tokenizer, device, runner):
         value_sparsity_sum = [0.0 for _ in range(n_quant_group)]
         for i in range(n_layer):
             key_sparsity.append(
-                list(map(lambda x: x / sparsity_information['counter'][i], sparsity_information['key'][i]))
+                (sparsity_information['key'][i] / sparsity_information['counter'][i]).cpu().tolist()
             )
             value_sparsity.append(
-                list(map(lambda x: x / sparsity_information['counter'][i], sparsity_information['value'][i]))
+                (sparsity_information['value'][i] / sparsity_information['counter'][i]).cpu().tolist()
             )
             print(f"Decoder {i} Sparsity: Key - {key_sparsity[i]}, Value - {value_sparsity[i]}")
             for idx, item in enumerate(key_sparsity[i]):

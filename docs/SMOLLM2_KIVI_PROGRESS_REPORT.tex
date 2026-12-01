@@ -1,0 +1,82 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=25mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{listings}
+
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single}
+\title{SmolLM2--KIVI Integration: Progress and Validation Report}
+\author{Oaken Evaluation Project}
+\date{1 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report records the current engineering status of running the repository's KIVI implementation with SmolLM2-360M on an RTX 4050 laptop through WSL 2. The CUDA extension has been built and imported in the isolated Linux environment, and the model-loading smoke test reached KIVI's evaluation attention implementation. The first prefill/decode test then failed in a Triton matrix multiplication because the packed-value-cache and attention dimensions were inconsistent. No perplexity sweep, zero-shot evaluation, or full benchmark has been run. The suspected sequence-axis error is documented as a hypothesis pending a targeted code review and repeat smoke test.
+\end{abstract}
+
+\section{Objective and scope}
+The objective is a controlled comparison of the original unquantized SmolLM2-360M checkpoint, Oaken, and KIVI. This report covers integration and smoke-test progress only. It does not report model-quality results or serving performance. Full dataset evaluations are intentionally deferred until the cache path passes a short prefill-and-decode test.
+
+\section{Environment}
+The laptop exposes an NVIDIA GeForce RTX 4050 to Ubuntu 22.04.5 under WSL 2. The Windows driver reports version 551.76 and CUDA 12.4; WSL's \texttt{nvidia-smi} sees the GPU. KIVI is being installed in the separate Python 3.10 environment \texttt{oaken-kivi}. The installed PyTorch wheel is \texttt{2.1.2+cu121}, matching the repository's PyTorch 2.1.2 pin.
+
+The vendored CUDA extension \texttt{kivi\_gemv} and Triton imported successfully in the environment check. The first build attempt revealed that recent setuptools releases no longer include \texttt{pkg\_resources}, which PyTorch 2.1.2's \texttt{cpp\_extension} imports. Pinning setuptools below 82 addressed that build-time compatibility issue. The KIVI CUDA/model code has not been changed to work around these packaging issues.
+
+\paragraph{WSL driver note.} WSL receives GPU-driver support from the Windows host. A Linux NVIDIA display driver should not be installed inside the WSL distribution. CUDA toolkit components are used for compiling extensions; the toolkit does not replace the Windows driver.
+
+\section{Compatibility choices}
+SmolLM2's local configuration identifies a Llama-family model with 15 query heads, 5 key/value heads, 32 decoder layers, and head dimension 64. KIVI's wrapper default uses group size 128. Its value-cache packer groups along the head dimension, so this default cannot reshape a 64-wide value head.
+
+The SmolLM2 KIVI loader therefore selects group size 64 while retaining 4-bit keys, 4-bit values, and residual length 128. The included KIVI CUDA code supports group size 64, and its examples use other non-128 group sizes. This is an explicit parameter adaptation from this repository's wrapper default, not a change to the quantization equations, cache representation, or kernel. Existing model keys retain their 128 default. The residual length is divisible by the selected group size.
+
+\section{Code changes recorded}
+\begin{itemize}[leftmargin=*]
+  \item \texttt{kivi\_main.py} routes \texttt{smollm2} through the KIVI Llama-family evaluator, selects group size 64 for SmolLM2, validates cache geometry, and adds the vendored KIVI directory to Python's import path for the KIVI modules' top-level \texttt{quant.*} imports.
+  \item \texttt{eval\_perplexity.py} and \texttt{eval\_workload.py} request the evaluation-specific KIVI model class when KIVI is selected.
+  \item \texttt{scripts/accuracy\_kivi\_smollm2.py} provides staged original/KIVI runs and keeps their logs in separate run-ID directories.
+  \item A focused configuration test was added. Python compilation and command-line help checks passed. The pytest executable was unavailable in the Windows-side Python environment when checked; those tests have not been reported as passed.
+\end{itemize}
+
+\section{Smoke-test observations}
+The import-path failure \texttt{No module named 'quant'} was fixed by exposing the vendored KIVI source directory to Python. The next model forward pass entered \texttt{KIVI/models/llama\_kivi\_eval.py} and failed in \texttt{KIVI/quant/matmul.py} while reshaping the packed value-cache tensor. The reported invalid reshape was \texttt{[-1, 337, 8]} for a tensor with 32,760 elements.
+
+This establishes that model construction and execution reached the custom KIVI evaluation attention path; it does not establish that the cache algorithm works for SmolLM2. The failing branch slices attention weights using a variable named \texttt{value\_states\_full\_length}, whose assignment should be checked against the tensor layout \texttt{[batch, heads, sequence, head\_dim]}. An apparent use of the final dimension where sequence length is expected is a plausible source of the mismatch, but the exact failing shapes and cache boundary must be instrumented before editing KIVI's implementation. No correction has yet been validated.
+
+\section{Required next steps}
+\begin{enumerate}[leftmargin=*]
+  \item Record shapes for attention weights, quantized values, residual values, scales, minima, and all group/repetition counts at the failing point. Derive the expected packed-cache matrix dimensions from the KIVI code's layout.
+  \item Determine whether the mismatch is caused by a sequence-axis/indexing bug, a GQA repeat error, or an unsupported input condition. Keep the investigation scoped to the evaluation implementation and leave quantization math untouched.
+  \item If a non-algorithmic shape/indexing correction is justified, add a focused regression check and rerun the short test using a prompt long enough to cross the residual-cache boundary.
+  \item Confirm finite prefill and decode logits, expected query/KV head dimensions, and cache growth across the decode step.
+  \item Only after the smoke test passes, run a single limited WikiText-2 PPL diagnostic, then limited harness checks. Full PPL and zero-shot sweeps remain user-controlled.
+  \item Before reporting a three-way result, add or verify analysis that pairs original, Oaken, and KIVI measurements only when checkpoint, dataset, metric, batch size, and evaluation settings match.
+\end{enumerate}
+
+\section{Current evidence and limitations}
+\begin{longtable}{p{0.28\linewidth}p{0.62\linewidth}}
+\toprule
+\textbf{Item} & \textbf{Status} \\
+\midrule
+WSL GPU visibility & Confirmed by the user's WSL \texttt{nvidia-smi} output. \\
+CUDA extension import & Confirmed by the user's environment command importing \texttt{kivi\_gemv}; build output was not included in the record. \\
+Transformers dependency & User reports successful installation of the pinned Transformers package; a subsequent version/path check was requested. \\
+KIVI model load & Reached the KIVI Llama evaluation forward path. \\
+Prefill/decode correctness & Failed at the packed-value Triton matmul reshape; unresolved. \\
+PPL and zero-shot metrics & Not run in this KIVI integration attempt. \\
+Serving speed or memory benefit & Not measured; cannot be inferred from this smoke test. \\
+\bottomrule
+\end{longtable}
+
+\section{Conclusion}
+Running KIVI on the RTX 4050 through WSL 2 is technically progressing: GPU access, the isolated Python stack, extension import, and model construction have been reached. The evaluation attention path currently fails at a tensor-shape boundary. The laptop setup should therefore be treated as unvalidated for KIVI model evaluation until a shape-level correction is justified and the prefill/decode smoke test passes. No full evaluation should be launched before that point.
+
+\end{document}

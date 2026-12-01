@@ -9,6 +9,8 @@ def get_model_path(model: str, size: str):
     match model:
         case "llama" | "llama2":
             return f"{MODEL_STORAGE_PREFIX}/llama2-{size}/{MODEL_STORATE_POSTFIX}"
+        case "smollm2":
+            return f"{MODEL_STORAGE_PREFIX}/smollm2-{size}/{MODEL_STORATE_POSTFIX}"
         case "opt":
             return f"{MODEL_STORAGE_PREFIX}/opt-{size}/{MODEL_STORATE_POSTFIX}"
         case "mistral":
@@ -38,6 +40,14 @@ def get_model(device, tokenizer, model: str, size: str, gpu_count=1, gpu_start_i
                                                 device_map = device_map,
                                             )
         case "llama" | "llama2":
+            from transformers.models.llama.modeling_llama import LlamaForCausalLM
+            return LlamaForCausalLM.from_pretrained(get_model_path(model, size),
+                                                torch_dtype=torch.float16,
+                                                use_cache=True,
+                                                pad_token_id=tokenizer.eos_token_id,
+                                                device_map=device_map,
+                                            )
+        case "smollm2":
             from transformers.models.llama.modeling_llama import LlamaForCausalLM
             return LlamaForCausalLM.from_pretrained(get_model_path(model, size),
                                                 torch_dtype=torch.float16,

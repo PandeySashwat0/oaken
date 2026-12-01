@@ -7,6 +7,8 @@ def get_tokenizer(model: str, size: str):
         return get_opt_tokenizer(size)
     elif model in ["llama", "llama2"]:
         return get_llama_tokenizer(size)
+    elif model == "smollm2":
+        return get_smollm2_tokenizer(size)
     elif model == "mistral":
         return get_mistral_tokenizer(size)
     elif model == "mixtral":
@@ -25,6 +27,10 @@ def get_opt_tokenizer(size: str):
 def get_llama_tokenizer(size: str):
     from transformers import AutoTokenizer
     return AutoTokenizer.from_pretrained(get_model_path("llama2", size), use_fast=False)
+
+def get_smollm2_tokenizer(size: str):
+    from transformers import AutoTokenizer
+    return AutoTokenizer.from_pretrained(get_model_path("smollm2", size), use_fast=False)
 
 def get_mistral_tokenizer(size: str):
     from transformers import AutoTokenizer
